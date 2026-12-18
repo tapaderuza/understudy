@@ -9,11 +9,18 @@ type Json = any;
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v.length > 0 ? v : undefined);
 
+/** Explicit site origin added by the Jira adapter, never by an issue payload. */
+export const JIRA_SITE_ORIGIN = Symbol('jiraSiteOrigin');
+
 export function siteFromSelf(self: unknown): string | undefined {
   const s = str(self);
   if (!s) return undefined;
   try {
-    return new URL(s).origin;
+    const u = new URL(s);
+    // Forge can return gateway URLs on api.atlassian.com; /browse lives on the tenant.
+    return u.protocol === 'https:' && u.hostname !== 'api.atlassian.com' && !u.username && !u.password
+      ? u.origin
+      : undefined;
   } catch {
     return undefined;
   }
@@ -64,11 +71,15 @@ function comments(fields: Json): Activity[] {
     .sort((a, b) => a.at.localeCompare(b.at));
 }
 
+export function siteForIssue(raw: Json): string | undefined {
+  return siteFromSelf(raw?.[JIRA_SITE_ORIGIN]) ?? siteFromSelf(raw?.self);
+}
+
 export function parseIssue(raw: Json): WorkItem | undefined {
   const key = str(raw?.key);
   const f = raw?.fields;
   if (!key || !f) return undefined;
-  const site = siteFromSelf(raw?.self);
+  const site = siteForIssue(raw);
   return {
     key,
     id: String(raw?.id ?? ''),

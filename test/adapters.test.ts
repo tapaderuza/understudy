@@ -35,10 +35,10 @@ vi.mock('@forge/api', () => ({
     strings.reduce((acc, s, i) => acc + s + (i < values.length ? encodeURIComponent(String(values[i])) : ''), ''),
 }));
 
-import { ApiError, createPage, getIssueRaw } from '../src/adapters/atlassian';
+import { ApiError, createPage, getIssueRaw, searchIssues } from '../src/adapters/atlassian';
 import { MAX_RETURN_ITEMS, confluenceNote, gatherReturn, gatherSnapshot } from '../src/adapters/gather';
 import { parseIssue } from '../src/adapters/parse';
-import { getHandoverBrief, suggestStandIns } from '../src/actions';
+import { getHandoverBrief, getTeamKnowledgeRisk, suggestStandIns } from '../src/actions';
 import { todayIn, toIsoDay } from '../src/core/dates';
 import { UNEXPECTED } from '../src/core/errors';
 import { rankStandIns } from '../src/core/standins';
@@ -312,5 +312,55 @@ describe('Rovo actions', () => {
       candidates: [],
       note: NO_ASSIGNEE,
     });
+  });
+});
+
+
+describe('browser links for Forge gateway issues', () => {
+  const gateway = { ...payIssue(ANA), self: 'https://api.atlassian.com/ex/jira/cloud/rest/api/3/issue/10001' };
+
+  it('resolves the Jira site only once per search, without rewriting the REST self URL', async () => {
+    forge.jira = (path) => {
+      if (path === '/rest/api/3/search/jql') return reply(200, { issues: [gateway, { ...gateway, key: 'PAY-2' }] });
+      if (path === '/rest/api/3/serverInfo') return reply(200, { baseUrl: 'https://tenant.atlassian.net' });
+      throw new Error(path);
+    };
+    const raw = await searchIssues('project = PAY', ['summary']);
+    expect(raw[0].self).toBe(gateway.self);
+    expect(raw.map((issue) => parseIssue(issue)?.url)).toEqual([
+      'https://tenant.atlassian.net/browse/PAY-1',
+      'https://tenant.atlassian.net/browse/PAY-2',
+    ]);
+    expect(forge.calls.filter((call) => call.endsWith('/serverInfo'))).toHaveLength(1);
+  });
+
+  it('gives Rovo a browser link for a finding in Team risk', async () => {
+    const solo = { ...gateway, fields: { ...gateway.fields, comment: { comments: [] }, reporter: ANA } };
+    forge.jira = (path, init) => {
+      if (path === '/rest/api/3/myself') return reply(200, { ...ANA, timeZone: 'Europe/Madrid' });
+      if (path === '/rest/api/3/serverInfo') return reply(200, { baseUrl: 'https://tenant.atlassian.net' });
+      if (path === '/rest/api/3/search/jql') {
+        return reply(200, { issues: jqlOf(init).includes('updated >= -90d') ? [] : [solo] });
+      }
+      if (path === '/rest/api/3/search/approximate-count') return reply(200, { count: 1 });
+      throw new Error(path);
+    };
+    const result = await getTeamKnowledgeRisk({ projects: 'PAY' }, {});
+    expect(result).toMatchObject({ knowledgeAtRisk: [{ key: 'PAY-1', url: 'https://tenant.atlassian.net/browse/PAY-1' }] });
+  });
+
+  it('resolves the tenant for an individual issue too', async () => {
+    forge.jira = (path) => path === '/rest/api/3/serverInfo'
+      ? reply(200, { baseUrl: 'https://tenant.atlassian.net' })
+      : reply(200, gateway);
+    expect(parseIssue(await getIssueRaw('PAY-1'))?.url).toBe('https://tenant.atlassian.net/browse/PAY-1');
+  });
+
+  it('keeps the issue available if serverInfo fails and never returns a gateway browse URL', async () => {
+    forge.jira = (path) => path === '/rest/api/3/serverInfo'
+      ? reply(503)
+      : reply(200, { issues: [gateway] });
+    const [item] = await searchIssues('project = PAY', ['summary']);
+    expect(parseIssue(item)).toMatchObject({ key: 'PAY-1', url: 'PAY-1' });
   });
 });

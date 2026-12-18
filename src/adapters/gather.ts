@@ -18,6 +18,7 @@ import {
   parsePersonResponse,
   parseReturnIssue,
   quoteIds,
+  siteForIssue,
   siteFromSelf,
 } from './parse';
 import { readGraph, type GraphContext } from './twg';
@@ -198,7 +199,7 @@ export async function gatherSnapshot(o: GatherOptions): Promise<Snapshot> {
     .filter((w): w is NonNullable<typeof w> => Boolean(w))
     .filter((w) => !excluded.has(w.key));
   if (workItems.length === 0) sources.jira = 'empty';
-  const siteUrl = siteFromSelf(rawItems[0]?.self) ?? (focus ? siteFromSelf(focus.url) : undefined);
+  const siteUrl = siteForIssue(rawItems[0]) ?? (focus ? siteFromSelf(focus.url) : undefined);
   if (focus && !workItems.some((w) => w.key === focus.key)) workItems.push(focus);
   // Teamwork Graph reads linked pull requests for the first items: put the focus first.
   const graphItems = focus ? [focus, ...workItems.filter((w) => w.key !== focus.key)] : workItems;
