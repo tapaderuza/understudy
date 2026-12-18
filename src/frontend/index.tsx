@@ -1198,9 +1198,13 @@ const TeamRisk = () => {
           content: (
             <Stack space="space.050">
               <Inline space="space.100" alignBlock="center">
-                <Link href={it.url} openNewTab>
-                  {it.key}
-                </Link>
+                {it.url === it.key ? (
+                  <Text>{it.key}</Text>
+                ) : (
+                  <Link href={it.url} openNewTab>
+                    {it.key}
+                  </Link>
+                )}
                 <Lozenge appearance={TIER[it.tier].appearance}>{it.tier === 'can-wait' ? 'Not urgent' : it.tier === 'must' ? 'Urgent' : 'Soon'}</Lozenge>
               </Inline>
               <Text>{it.summary}</Text>

@@ -232,7 +232,7 @@ export function toAgentTeamView(t: TeamRisk) {
     knowledgeAtRisk: t.atRisk.slice(0, 20).map((x) => ({
       key: x.item.key,
       summary: x.item.summary,
-      url: x.item.url,
+      url: x.item.url === x.item.key ? null : x.item.url,
       owner: x.owner.displayName,
       ownerAccountId: x.owner.accountId,
       due: x.item.dueDate ?? null,

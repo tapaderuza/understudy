@@ -7,9 +7,10 @@
 // manifest grants the scope every endpoint needs.
 import { route, type APIResponse } from '@forge/api';
 import { caller } from './actor';
+import { settleBy } from '../core/budget';
 import { apiErrorMessage, type ApiAction, type Product } from '../core/errors';
 import type { Page, Person } from '../core/types';
-import { isAccountId, isIssueKey, isProjectKey, parseConfluenceSearch, parsePersonResponse } from './parse';
+import { isAccountId, isIssueKey, isProjectKey, parseConfluenceSearch, parsePersonResponse, JIRA_SITE_ORIGIN, siteForIssue, siteFromSelf } from './parse';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Json = any;
@@ -79,6 +80,21 @@ export const ISSUE_FIELDS = [
   'issuelinks',
 ];
 
+/** Resolve a browser origin only when Jira supplied API gateway links (or none). */
+async function withJiraSiteOrigin(issues: Json[]): Promise<Json[]> {
+  const unresolved = issues.filter((item) => isIssueKey(item?.key) && !siteForIssue(item));
+  if (!unresolved.length) return issues;
+  const result = await settleBy(Date.now() + 1500, async () => {
+    const response = await caller().requestJira(route`/rest/api/3/serverInfo`, GET);
+    if (!response.ok) return undefined;
+    return siteFromSelf((await response.json())?.baseUrl);
+  });
+  if (result.state !== 'ok' || !result.value) return issues;
+  const origin = result.value;
+  const missing = new Set(unresolved);
+  return issues.map((item) => missing.has(item) ? { ...item, [JIRA_SITE_ORIGIN]: origin } : item);
+}
+
 /** Enhanced JQL search, following nextPageToken up to `max` issues. */
 export async function searchIssues(jql: string, fields: string[], max = 100, expand?: 'changelog'): Promise<Json[]> {
   const out: Json[] = [];
@@ -91,7 +107,7 @@ export async function searchIssues(jql: string, fields: string[], max = 100, exp
     out.push(...(page?.issues ?? []));
     nextPageToken = page?.isLast === false ? page?.nextPageToken : undefined;
   } while (nextPageToken && out.length < max);
-  return out;
+  return fields.includes('summary') ? withJiraSiteOrigin(out) : out;
 }
 
 /** How many issues match, without reading them. Jira's count is approximate for very large results. */
@@ -159,7 +175,8 @@ export async function getIssueRaw(key: string): Promise<Json> {
   if (!isIssueKey(key)) throw new Error(`${key} is not a Jira work item key.`);
   const k = key.trim().toUpperCase();
   const fields = [...ISSUE_FIELDS, 'assignee'].join(',');
-  return json('jira', await caller().requestJira(route`/rest/api/3/issue/${k}?fields=${fields}`, GET));
+  const raw = await json('jira', await caller().requestJira(route`/rest/api/3/issue/${k}?fields=${fields}`, GET));
+  return (await withJiraSiteOrigin([raw]))[0];
 }
 
 /** The ID of a field by its name, such as "Start date", when Jira has one. */
